@@ -89,24 +89,33 @@ public class HttpWorker implements Runnable {
             // log("Posted JSON: %s", data);
             post.setEntity(new StringEntity(data, ContentType.APPLICATION_JSON));
 
-            try (ClassicHttpResponse httpResponse = client.execute(post, classicHttpResponse -> classicHttpResponse)) {
-                int responseCode = httpResponse.getCode();
-                if (responseCode >= HttpStatus.SC_BAD_REQUEST) {
-                    log("Posting data to %s may have failed. Webhook responded with status code - %s", redactUrl(url), responseCode);
-                    String response =
-                            EntityUtils.toString(httpResponse.getEntity(), StandardCharsets.UTF_8);
-                    log("Message from webhook - %s", response);
-
-                } else {
-                    success = true;
-                }
-            } catch (IOException | ParseException e) {
+            try {
+                success = client.execute(post, this::handleResponse);
+            } catch (IOException e) {
                 // The exception may reference the full URL, so keep the detail out of the job console
                 log("Failed to post data to %s.", redactUrl(url));
                 Office365ConnectorWebhookNotifier.LOGGER.log(Level.WARNING, "Failed to post data to " + redactUrl(url), e);
             }
         } while (tried < RETRIES && !success);
 
+    }
+
+    /**
+     * Logs the response if it is an error. The response must be read here, because the client closes it
+     * as soon as this handler returns.
+     *
+     * @return true if the webhook has accepted the data
+     */
+    private boolean handleResponse(ClassicHttpResponse httpResponse) throws IOException, ParseException {
+        int responseCode = httpResponse.getCode();
+        if (responseCode < HttpStatus.SC_BAD_REQUEST) {
+            return true;
+        }
+
+        log("Posting data to %s may have failed. Webhook responded with status code - %s", redactUrl(url), responseCode);
+        String response = EntityUtils.toString(httpResponse.getEntity(), StandardCharsets.UTF_8);
+        log("Message from webhook - %s", response);
+        return false;
     }
 
     private CloseableHttpClient getHttpClient() {
